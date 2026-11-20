@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LLMtmm</title>
+<link rel="stylesheet" href="/static/style.css">
+<style>html.i18n-wait body{visibility:hidden}</style>
+<script src="/static/i18n.js"></script>
+</head>
+<body>
+<header class="top">
+  <div class="brand"><span>LLM</span>tmm</div>
+  <nav id="tabs">
+    <button data-view="movies" class="on">電影</button>
+    <button data-view="sets" title="同系列的電影：名稱、簡介、成員、圖片（對應 TMM 的「電影系列」）">電影系列</button>
+    <button data-view="shows">電視劇</button>
+    <button data-view="tasks">任務 <b id="taskBadge" hidden></b></button>
+    <button data-view="settings">設定</button>
+  </nav>
+  <div class="spacer"></div>
+  <div class="split">
+    <button id="scanBtn" class="primary" title="重新掃描這一類的所有資料來源（新檔案、刪掉的檔案、NFO、圖片）">更新資料來源</button><button id="scanMore" class="primary" title="只更新其中一個資料來源">▾</button>
+  </div>
+</header>
+<div id="taskStrip" hidden></div>
+<div id="notice" hidden></div>
+
+<main>
+  <section id="view-library">
+    <div class="libhead">
+    <div class="toolbar">
+      <input id="q" type="search" placeholder="搜尋標題 / 原文 / 資料夾…">
+      <select id="source"><option value="">全部來源</option></select>
+      <div id="chips" class="chips"></div>
+      <button id="filterBtn" class="ghost" title="依類型、年份、缺少的圖片、解析度、重複項目…篩選（同 TMM 的篩選器）">篩選</button>
+      <div class="spacer"></div>
+      <div class="viewsw" id="viewSw">
+        <button data-v="large" title="大海報">▦ 大</button><button data-v="small" title="小海報（一次看更多）">▦ 小</button><button data-v="list" title="清單（完整片名、可選欄位、可依欄位排序）">☰ 清單</button>
+      </div>
+      <select id="sort" title="排序依據"></select>
+      <button id="sortDir" class="ghost" title="切換遞增／遞減">↑</button>
+      <button id="colBtn" class="ghost" title="清單檢視要顯示哪些欄位">欄位</button>
+      <button id="selMode" class="ghost">多選</button>
+      <button id="batchNew" title="刮削所有未刮削的項目（先選刮削選項）">刮削未刮削的</button>
+      <button id="libMore" class="ghost" title="更多動作">⋯</button>
+    </div>
+    <div id="filterSum" class="filtersum" hidden></div>
+    <div id="selBar" class="selbar" hidden>
+      <b id="selCount">已選 0</b>
+      <button id="selAll" class="ghost">全選</button>
+      <button id="selNone" class="ghost">清除</button>
+      <div class="spacer"></div>
+      <button id="selSeq" class="primary" title="一部一部開搜尋視窗，你挑對的那一筆（TMM「搜尋並刮削所選項目」）">逐一搜尋刮削</button>
+      <button id="selAuto" title="自動挑最佳結果；分數不夠或兩筆同分的會留著等你確認（TMM「強制最佳配對」）">自動刮削</button>
+      <button id="selActs" title="所選項目的其他動作">動作 ▾</button>
+      <button id="selExit" class="ghost">結束多選</button>
+    </div>
+    </div>
+    <div id="grid" class="grid"></div>
+    <p id="empty" class="empty" hidden></p>
+  </section>
+
+  <section id="view-sets" hidden></section>
+
+  <section id="view-tasks" hidden>
+    <div id="taskList"></div>
+  </section>
+
+  <section id="view-settings" hidden>
+    <form id="settingsForm" class="settings"></form>
+  </section>
+</main>
+
+<aside id="filterPanel" class="drawer" hidden></aside>
+<div id="menu" class="menu" hidden></div>
+<dialog id="detail"><div id="detailBody"></div></dialog>
+<dialog id="chooser" class="wide"><div id="chooserBody"></div></dialog>
+<dialog id="dirDlg" style="width:min(640px,94vw)"><div id="dirBody"></div></dialog>
+<dialog id="renameDlg" class="wide"><div id="renameBody"></div></dialog>
+<dialog id="optsDlg" style="width:min(760px,94vw)"><div id="optsBody"></div></dialog>
+<dialog id="editDlg" class="wide"><div id="editBody"></div></dialog>
+<dialog id="artDlg" class="wide"><div id="artBody"></div></dialog>
+<dialog id="epDlg" class="wide"><div id="epBody"></div></dialog>
+<dialog id="miscDlg" class="wide"><div id="miscBody"></div></dialog>
+<div id="toast" hidden></div>
+<script src="/static/app.js"></script>
+</body>
+</html>
