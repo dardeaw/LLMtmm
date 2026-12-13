@@ -13,6 +13,8 @@ TMM behaviour carried over:
 """
 from __future__ import annotations
 
+import datetime as _dt
+
 import asyncio
 import os
 import re
@@ -529,6 +531,7 @@ class EpisodeMatcher:
         self.tm, self.show, self.order, self.language = tm, show, order, language
         self.seasons: dict[int, dict] = {}
         self.group: dict[tuple[int, int], dict] = {}
+        self.tail: tuple[int, int, dict] | None = None  # (season, episodes, last episode) of the last real group
         self.absolute: list[dict] = []
 
     async def _load(self, sns) -> None:
@@ -560,8 +563,11 @@ class EpisodeMatcher:
                 else:
                     nth += 1
                     gs = nth
-                for ei, ep in enumerate(sorted(grp.get("episodes", []), key=lambda x: x.get("order", 0))):
+                eps_sorted = sorted(grp.get("episodes", []), key=lambda x: x.get("order", 0))
+                for ei, ep in enumerate(eps_sorted):
                     self.group[(gs, ei + 1)] = ep
+                if gs > 0 and eps_sorted and (self.tail is None or gs >= self.tail[0]):
+                    self.tail = (gs, len(eps_sorted), eps_sorted[-1])
 
     async def by_number(self, sn: int, en: int) -> dict | None:
         """Aired S/E lookup (manual assignments)."""
@@ -585,6 +591,12 @@ class EpisodeMatcher:
                     te = await self.by_number(0, episode)
             elif self.order.startswith("group:"):
                 te = self.group.get((season, episode))
+                if te is None and self.tail and season == self.tail[0] and episode > self.tail[1]:
+                    # community groups lag behind: files after the group's last episode continue in TMDB's own numbering
+                    last = self.tail[2]
+                    nxt = await self.by_number(last["season_number"], last["episode_number"] + (episode - self.tail[1]))
+                    if nxt and (nxt.get("air_date") or "9999") <= (_dt.date.today() + _dt.timedelta(days=7)).isoformat():
+                        return nxt, "接續"
         if te:
             # group entries don't carry the full episode -> fetch it from its aired season
             if self.order.startswith("group:") and "overview" not in te:
@@ -791,7 +803,7 @@ async def scrape_show(db: DB, tm: Tmdb, show_id: int, tmdb_id: int | None = None
                 if not te:
                     continue
                 first = first or (te, how)
-                by_num = how == "集數"
+                by_num = how in ("集數", "接續")  # a continued file keeps its own S/E in the NFO too
                 title, plot = te.get("name") or "", te.get("overview") or ""
                 if GENERIC_EP.match(title) or not plot:
                     fb = (await _episode_fallback(tm, d["id"], te["season_number"], lang, fb_cache)).get(

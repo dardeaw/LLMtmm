@@ -1,7 +1,7 @@
-# tmm-web
+# LLMtmm
 
 用 Python（FastAPI）重寫的網頁版刮削管理，取代 tinyMediaManager 的 VNC 桌面介面。
-保留 `tmm-custom` 的自訂規則，與 TMM 寫出的 NFO 和圖片命名相容，兩邊可以並存。
+保留自訂規則，與 TMM 寫出的 NFO 和圖片命名相容，兩邊可以並存。
 
 ## 功能
 - **掃描**：電影掃描遇到像電視劇的資料夾會整棵跳過；電視劇掃描會往下遞迴找出劇集那一層（移植自 `looksLikeTvShowLayer` / `collectTvShowDirs`）
@@ -34,6 +34,16 @@ python -m venv .venv && .venv\Scripts\pip install -r requirements.txt pytest
 .venv\Scripts\python -m pytest -q tests
 set TMMWEB_DATA=data && .venv\Scripts\uvicorn app.main:app --port 4100 --reload
 ```
+
+## 版本與自動更新
+
+目前版號以 repo 根目錄的 `version.txt` 為準（畫面標題旁與 `/api/version`、`/api/health` 都讀同一份）。發版時把 `version.txt` 改新版號、commit，並打上 `vX.Y.Z` tag（`mbufo-vX.Y.Z`、`llmtmm-vX.Y.Z` 前綴亦可，程式會去除前綴後比較 semver）。
+
+程式啟動時會在背景檢查遠端 GitHub 的最新版 semver tag（`gh api` → `git ls-remote` → 公開 GitHub REST API 依序 fallback，有更新時標題列出現 🔔 badge，點開可看目前／最新版號）：
+
+- **git checkout 部署且工作區乾淨**：可一鍵套用更新——`git fetch --tags` 後 fast-forward 到該 tag，隨即重啟（systemd 監督下用 `systemctl restart`，其餘以 detached 方式重新執行同一組 uvicorn 命令後退出舊程序）。
+- **Docker 部署**：容器內沒有 git，無法自動套用，請執行 `docker compose up -d --build` 重新建置（版號檢查仍可正常運作，公開 repo 時走 REST API，結果快取 1 小時）。
+- **手動檢查**：`GET /api/check-update?force=1`；套用 `POST /api/apply-update {"tag": "vX.Y.Z"}`；重啟 `POST /api/restart`。未提交變更（dirty）或非 git 目錄時套用會直接拒絕，不會強制覆蓋。
 
 ## 資源用量
 單一 uvicorn 程序，閒置時記憶體約 60MB。資料庫使用 SQLite（`/data/library.db`），海報縮圖產生一次後會快取。

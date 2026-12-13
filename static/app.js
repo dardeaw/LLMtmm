@@ -27,6 +27,87 @@ function toast(msg, err, action) {
   if (action) $("#toastAct").onclick = () => { t.hidden = true; action[1](); };
   clearTimeout(toast.h); toast.h = setTimeout(() => (t.hidden = true), action ? 12000 : err ? 6000 : 3000);
 }
+// ---------------------------------------------------------------- self-update
+// Ported from OpenCodeMgr: check GitHub tags on load (silent), bell badge when a
+// newer tag exists, modal to apply (clean git checkout only, ff-only), then restart.
+let updateInfoCache = null;
+async function checkForUpdateBanner(force = false) {
+  try {
+    const v = await api("/api/version").catch(() => null);
+    if (v && v.version) $("#appVersion").textContent = v.version;
+    const info = await api(`/api/check-update${force ? "?force=1" : ""}`);
+    updateInfoCache = info;
+    if (info && info.current && $("#appVersion")) $("#appVersion").textContent = info.current;
+    const bell = $("#update-bell");
+    if (bell && info && info.hasUpdate) {
+      bell.hidden = false;
+      $("#updateBadge").textContent = "NEW";
+      bell.title = `有新版本可更新：${info.current} → ${info.latest}`;
+    } else if (bell) {
+      bell.hidden = true;
+    }
+    return info;
+  } catch { return null; }   // update check must never break the app
+}
+function renderUpdateModal(info) {
+  const body = $("#updateBody");
+  if (!info || !info.ok) {
+    body.innerHTML = `<div class="pad"><h3>檢查更新</h3><p class="row warn">更新檢查失敗，請稍後再試。</p>
+      <div class="actions"><button id="updRecheck">重新檢查</button><button id="updClose">關閉</button></div></div>`;
+  } else if (!info.hasUpdate) {
+    body.innerHTML = `<div class="pad"><h3>檢查更新</h3>
+      <p class="row ok">已是最新版本 <b>${esc(info.current)}</b></p>
+      ${info.reason === "no-tags" ? `<p class="row">尚未取得遠端版本標籤。</p>` : ""}
+      <div class="actions"><button id="updRecheck">重新檢查</button><button id="updClose">關閉</button></div></div>`;
+  } else {
+    body.innerHTML = `<div class="pad"><h3>檢查更新</h3>
+      <p class="row">目前版本：<b>${esc(info.current)}</b></p>
+      <p class="row">最新版本：<b>${esc(info.latest)}</b></p>
+      ${info.dirty ? `<p class="row warn">工作區有未提交的變更，無法自動更新，請先完成或還原後再試。</p>` : ""}
+      ${!info.canAutoUpdate && !info.dirty ? `<p class="row warn">此部署無法自動套用更新，請依 README 的更新方式手動更新。</p>` : ""}
+      <div class="actions"><button id="updRecheck">重新檢查</button><button id="updClose">取消</button>
+      ${info.canAutoUpdate ? `<button class="primary" id="updApply">套用更新</button>` : ""}</div></div>`;
+  }
+  $("#updClose").onclick = () => $("#updateDlg").close();
+  $("#updRecheck").onclick = async () => { renderUpdateModal(await checkForUpdateBanner(true)); };
+  const apply = $("#updApply");
+  if (apply) apply.onclick = () => applyUpdateAction(info.latest);
+}
+async function applyUpdateAction(tag) {
+  const body = $("#updateBody");
+  body.innerHTML = `<div class="pad"><h3>檢查更新</h3><p class="row">正在套用更新…</p></div>`;
+  try {
+    const res = await api("/api/apply-update", { method: "POST", body: { tag } });
+    if (res && res.ok && res.updated) {
+      body.innerHTML = `<div class="pad"><h3>檢查更新</h3>
+        <p class="row ok">更新完成：<b>${esc(res.from)} → ${esc(res.to)}</b></p>
+        <p class="row warn">更新完成，正在重新啟動…</p></div>`;
+      toast("更新完成，正在重新啟動…");
+      await api("/api/restart", { method: "POST", body: {} }).catch(() => {});
+      const deadline = Date.now() + 30000;
+      while (Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 500));
+        try {
+          const h = await (await fetch("/api/health")).json();
+          if (h && h.version === res.to) { location.reload(); return; }
+        } catch { /* still restarting */ }
+      }
+      location.reload();
+    } else {
+      const reason = (res && res.error) || "unknown";
+      body.innerHTML = `<div class="pad"><h3>檢查更新</h3>
+        <p class="row warn">更新失敗：${esc(reason)}</p>
+        <div class="actions"><button id="updClose">關閉</button></div></div>`;
+      $("#updClose").onclick = () => $("#updateDlg").close();
+    }
+  } catch (e) {
+    body.innerHTML = `<div class="pad"><h3>檢查更新</h3><p class="row warn">更新檢查失敗，請稍後再試。</p>
+      <div class="actions"><button id="updClose">關閉</button></div></div>`;
+    $("#updClose").onclick = () => $("#updateDlg").close();
+  }
+}
+$("#update-bell").onclick = () => { renderUpdateModal(updateInfoCache); $("#updateDlg").showModal(); };
+
 const fmtSize = (n) => !n ? "" : n >= 1 << 30 ? (n / (1 << 30)).toFixed(1) + " GB" : Math.round(n / (1 << 20)) + " MB";
 const fmtDate = (t) => { if (!t) return ""; const d = new Date(t * 1000); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
 const seasonName = (sn) => (sn === 0 ? "特別篇" : sn < 0 ? "未分類" : `第 ${sn} 季`);
@@ -989,7 +1070,7 @@ function episodesTab(box, it) {
   box.innerHTML = `<div class="eps">
     <div class="epbar">
       <b>${seasons.filter((s) => s >= 0).length} 季 · ${it.episodes.length} 個檔案</b>
-      <label class="hint">集數比對：<select id="epOrder" title="檔案的季/集要怎麼對到 TMDB 的集（同 TMM 的集數順序）"><option>讀取中…</option></select></label>
+      <label class="hint">集數對應 TMDB 的方式：<select id="epOrder" title="檔案的季/集要怎麼對到 TMDB 的集（同 TMM 的集數順序）"><option>讀取中…</option></select></label><span class="hint" title="選單裡的 TheTVDB 等名稱只是 TMDB 上網友整理的編法，資料都來自 TMDB">ⓘ</span>
       <button id="epPreview" class="ghost" title="先看每個檔案會對到 TMDB 哪一集，不寫入任何東西（TMM「比較」）" ${it.tmdb_id ? "" : "disabled"}>比對預覽</button>
       <div class="spacer"></div>
       <button id="epMissing" class="primary" ${missingTotal && it.tmdb_id ? "" : "disabled"}>刮未刮的 ${missingTotal} 集</button>
@@ -1414,7 +1495,7 @@ function openChooser(k, it, seq) {
         ${c.in_library ? `<div class="msgline">⚠ 這部已經在媒體庫裡了（另一個項目）</div>` : ""}
         ${d.tagline ? `<p class="tagline">${esc(d.tagline)}</p>` : ""}<div class="tags">${d.genres.map((g) => `<span>${esc(g)}</span>`).join("")}</div>
         <button class="primary" id="cpick" style="margin-top:8px">刮削這一筆</button></div></div>
-      ${k === "shows" ? `<div class="row hint" style="margin-top:8px">集數比對：<select id="cord"><option value="">讀取中…</option></select>
+      ${k === "shows" ? `<div class="row hint" style="margin-top:8px">集數對應 TMDB 的方式：<select id="cord"><option value="">讀取中…</option></select><span class="hint" title="選單裡的 TheTVDB 等名稱只是 TMDB 上網友整理的編法，資料都來自 TMDB">ⓘ</span>
         <button class="ghost" id="ccmp" title="看本機每個檔案會對到這部劇的哪一集（TMM「比較」）">比較本機檔案</button></div>` : ""}
       <p class="plot">${esc(d.overview || "（沒有簡介）")}</p>
       ${d.directors.length ? `<div class="hint">導演：${esc(d.directors.join("、"))}</div>` : ""}
@@ -1966,4 +2047,4 @@ const ro = new ResizeObserver(() => {
 ro.observe($(".top")); ro.observe($(".libhead"));
 
 // saved view state lives in the settings -> load them before the first library render
-api("/api/settings").then((s) => (state.settings = s)).catch(() => {}).finally(() => { setView("movies"); pollTasks(); });
+api("/api/settings").then((s) => (state.settings = s)).catch(() => {}).finally(() => { setView("movies"); pollTasks(); checkForUpdateBanner(); });

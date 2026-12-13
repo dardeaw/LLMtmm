@@ -9,6 +9,7 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY app ./app
 COPY static ./static
+COPY version.txt ./version.txt
 
 ENV TMMWEB_DATA=/data \
     TMM_IMPORT_DIR=/tmm_data \

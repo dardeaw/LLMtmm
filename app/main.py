@@ -12,7 +12,7 @@ from fastapi import Body, FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from . import agent, config, library, llm, mediainfo, nfo as nfo_mod, renamer, scanner, scrape, sets
+from . import agent, config, library, llm, mediainfo, nfo as nfo_mod, renamer, scanner, scrape, sets, update as upd
 from .db import get as get_db
 from .tasks import manager
 from .tmdb import IMG, Tmdb, TmdbError
@@ -684,7 +684,7 @@ async def episode_orders(sid: int, tmdb_id: int | None = None):
         types = {1: "原始播出", 2: "絕對", 3: "DVD", 4: "數位", 5: "故事線", 6: "製作", 7: "電視"}
         for x in g.get("results", []):
             out.append({"value": f"group:{x['id']}",
-                        "label": f"TMDB 群組：{x.get('name')}（{types.get(x.get('type'), '其他')}順序，"
+                        "label": f"TMDB 的另一種編法：{x.get('name')}（{types.get(x.get('type'), '其他')}順序，"
                                  f"{x.get('group_count')} 組 / {x.get('episode_count')} 集）"})
     return {"current": sh.get("ep_order") or "aired", "options": out}
 
@@ -1227,7 +1227,32 @@ async def _startup():
 
 @app.get("/api/health")
 def health():
-    return {"ok": True}
+    return {"ok": True, "version": upd.get_local_version()}
+
+
+# ---------------------------------------------------------------- self-update
+# Ported from OpenCodeMgr (update-service): check GitHub tags -> banner ->
+# ff-only apply on a clean git checkout -> restart. See app/update.py.
+
+@app.get("/api/version")
+def api_version():
+    return {"version": upd.get_local_version()}
+
+
+@app.get("/api/check-update")
+def api_check_update(force: bool = False):
+    return upd.check_for_update(force=force)
+
+
+@app.post("/api/apply-update")
+def api_apply_update(tag: str = Body("", embed=True)):
+    return upd.apply_update(tag or None)
+
+
+@app.post("/api/restart")
+def api_restart():
+    r = upd.restart_server()
+    return JSONResponse(r, status_code=200 if r.get("ok") else 500)
 
 
 @app.get("/")

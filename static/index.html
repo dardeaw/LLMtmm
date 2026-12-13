@@ -10,7 +10,7 @@
 </head>
 <body>
 <header class="top">
-  <div class="brand"><span>LLM</span>tmm</div>
+  <div class="brand"><span>LLM</span>tmm <span id="appVersion" class="version"></span></div>
   <nav id="tabs">
     <button data-view="movies" class="on">電影</button>
     <button data-view="sets" title="同系列的電影：名稱、簡介、成員、圖片（對應 TMM 的「電影系列」）">電影系列</button>
@@ -19,6 +19,7 @@
     <button data-view="settings">設定</button>
   </nav>
   <div class="spacer"></div>
+  <button id="update-bell" class="ghost" hidden title="檢查更新">🔔<span id="updateBadge" class="badge"></span></button>
   <div class="split">
     <button id="scanBtn" class="primary" title="重新掃描這一類的所有資料來源（新檔案、刪掉的檔案、NFO、圖片）">更新資料來源</button><button id="scanMore" class="primary" title="只更新其中一個資料來源">▾</button>
   </div>
@@ -83,6 +84,7 @@
 <dialog id="artDlg" class="wide"><div id="artBody"></div></dialog>
 <dialog id="epDlg" class="wide"><div id="epBody"></div></dialog>
 <dialog id="miscDlg" class="wide"><div id="miscBody"></div></dialog>
+<dialog id="updateDlg"><div id="updateBody"></div></dialog>
 <div id="toast" hidden></div>
 <script src="/static/app.js"></script>
 </body>

@@ -22,6 +22,13 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--a
   background: rgba(17,20,24,.92); backdrop-filter: blur(8px); border-bottom: 1px solid var(--line); }
 .brand { font-weight: 700; font-size: 18px; letter-spacing: .5px; }
 .brand span { color: var(--accent); }
+.brand .version { font-size: 11px; font-weight: 400; color: var(--muted); margin-left: 2px; }
+#update-bell { position: relative; }
+#update-bell .badge { background: var(--err); color: #fff; border-radius: 9px; padding: 0 6px; font-size: 11px; margin-left: 4px; }
+#updateBody .row { margin: 6px 0; }
+#updateBody .warn { color: var(--warn); }
+#updateBody .ok { color: var(--ok); }
+#updateBody .actions { margin-top: 14px; }
 nav { display: flex; gap: 4px; }
 nav button { background: transparent; border: none; color: var(--muted); }
 nav button.on { color: var(--fg); background: var(--panel2); }
