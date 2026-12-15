@@ -55,7 +55,9 @@ DEFAULTS: dict = {
     "fanart_key": "",                    # fanart.tv personal API key: banner / clearart / discart / characterart
     # ---- optional LLM helper for the TMDB search (any OpenAI-compatible /chat/completions endpoint)
     "llm_enabled": False,
-    "llm_auto": True,                    # search found nothing -> ask the LLM for better search strings automatically
+    # NOTE: llm_auto (memory-only quick suggestions) was removed; the key is
+    # kept only so old settings.json files load without migration errors.
+    "llm_auto": False,
     "llm_provider": "meta",
     "llm_profiles": {},                  # per provider: {"key", "model", "base_url"} so switching providers keeps each one's setup
     "llm_base_url": "https://api.meta.ai/v1",

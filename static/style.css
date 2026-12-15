@@ -22,16 +22,16 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--a
   background: rgba(17,20,24,.92); backdrop-filter: blur(8px); border-bottom: 1px solid var(--line); }
 .brand { font-weight: 700; font-size: 18px; letter-spacing: .5px; }
 .brand span { color: var(--accent); }
-.brand .version { font-size: 11px; font-weight: 400; color: var(--muted); margin-left: 2px; }
-#update-bell { position: relative; }
-#update-bell .badge { background: var(--err); color: #fff; border-radius: 9px; padding: 0 6px; font-size: 11px; margin-left: 4px; }
-#updateBody .row { margin: 6px 0; }
-#updateBody .warn { color: var(--warn); }
-#updateBody .ok { color: var(--ok); }
-#updateBody .actions { margin-top: 14px; }
 nav { display: flex; gap: 4px; }
 nav button { background: transparent; border: none; color: var(--muted); }
 nav button.on { color: var(--fg); background: var(--panel2); }
+/* TMDB API key missing: make the settings (gear) tab scream */
+nav button#settingsBtn.tmdb-missing { background: var(--err); color: #fff; font-weight: 700;
+  box-shadow: 0 0 0 2px rgba(229,83,75,.35); animation: tmdbMissingPulse 1.2s ease-in-out infinite; }
+@keyframes tmdbMissingPulse { 0%,100% { filter: brightness(1); } 50% { filter: brightness(1.35); } }
+.settings .tmdb-alert { grid-column: 1 / -1; background: rgba(229,83,75,.16); border: 2px solid var(--err);
+  color: #ffb3ae; border-radius: var(--radius); padding: 12px 14px; font-weight: 700; }
+.settings input[name="tmdb_key"].missing { border-color: var(--err); box-shadow: 0 0 0 2px rgba(229,83,75,.35); }
 nav b { background: var(--accent); color: #fff; border-radius: 9px; padding: 0 6px; font-size: 11px; }
 
 #taskStrip { padding: 6px 20px; background: var(--panel); border-bottom: 1px solid var(--line); font-size: 13px;
@@ -391,3 +391,43 @@ dialog .pad > .row:first-child, dialog form.pad > .row:first-child { position: s
 .llmbox { display: flex; flex-direction: column; gap: 8px; }
 .llmbox .row { margin: 0; }
 .aireason { color: var(--accent); font-size: 12px; margin: 2px 0; }
+
+/* ---- AI 刮削預覽 (單層捲動: dialog 本體不捲, 只有 .aigrid 捲) ---- */
+#chooser[open] { display: flex; flex-direction: column; height: min(94vh, 980px); max-height: none; overflow: hidden; }
+#chooserBody { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow: hidden; }
+#chooserBody > .pad { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow: hidden; }
+#chooserBody .chsplit { flex: 1; min-height: 0; }
+#chooserBody #cres, #chooserBody #cdet { min-height: 0; overflow-y: auto; }
+#chooserBody #cdet { overflow-y: auto; }
+.aihead { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 6px; }
+.aibadge2 { padding: 0 6px; border-radius: 6px; font-size: 11px; background: var(--bg); }
+.aibadge2.okc { color: var(--ok); } .aibadge2.warnc { color: var(--warn); } .aibadge2.errc { color: var(--err); }
+.errc { color: var(--err); }
+.aigrid { display: grid; grid-template-columns: 150px 1fr; gap: 8px 12px; align-items: start; flex: 1; min-height: 0; overflow-y: auto; padding-right: 4px; }
+.aigrid .afrow { display: contents; }
+.aigrid .afrow > span { color: var(--muted); font-size: 13px; padding-top: 6px; }
+.aigrid .afrow.wide { display: grid; grid-template-columns: 150px 1fr; }
+.aigrid .afctl input, .aigrid .afctl textarea { width: 100%; }
+.aigrid .afctl.row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.aigrid .afctl.row input { width: auto; flex: 1; min-width: 90px; }
+.aigrid .arow { display: flex; gap: 6px; align-items: center; margin-bottom: 6px; }
+.aigrid .arow input { flex: 1; min-width: 0; }
+.aigrid .arow button { flex: none; }
+.aifoot { grid-column: 1 / -1; position: sticky; bottom: 0; display: flex; align-items: center; gap: 8px;
+  background: var(--panel); padding: 10px 0 2px; border-top: 1px solid var(--line); margin-top: 4px; }
+.aiart { min-width: 0; }
+.aiart input[type="text"] { margin-top: 6px; }
+@media (max-width: 800px) { .aigrid { grid-template-columns: 1fr; } .aigrid .afrow.wide { grid-template-columns: 1fr; } }
+/* ---- LLM provider block (docgraphical logic, tmm CSS) ---- */
+.llmlist { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; max-height: 220px; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; }
+.llmmi { display: flex; align-items: center; gap: 8px; font-size: 13px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.llmbox select { width: 100%; }
+/* 搜尋列按鈕狀態: 按下高亮 .on (藍底白字, 對齊 .chips/.viewsw), 執行中 .busy 呼吸。
+   specificity 用 button#id 提權, 蓋過 button.primary; 非作用中一律次要樣式避免誤會 */
+.srow button#cgo.on, .srow button#cai.on, .srow button#cai2.on {
+  background: var(--accent); border-color: var(--accent); color: #fff; outline: 2px solid var(--accent); outline-offset: 1px; }
+.srow #cgo:not(.on), .srow #cai:not(.on), .srow #cai2:not(.on) { background: var(--panel2); color: var(--fg); border-color: var(--line); }
+.srow button.busy { animation: aibtnpulse 1.2s ease-in-out infinite; }
+@keyframes aibtnpulse { 0%,100% { opacity: 1; } 50% { opacity: .65; } }
+.srow #cgo:disabled, .srow #cai:disabled, .srow #cai2:disabled { opacity: .45; cursor: default; }
+.srow button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }

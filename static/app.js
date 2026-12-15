@@ -108,6 +108,7 @@ async function applyUpdateAction(tag) {
 }
 $("#update-bell").onclick = () => { renderUpdateModal(updateInfoCache); $("#updateDlg").showModal(); };
 
+
 const fmtSize = (n) => !n ? "" : n >= 1 << 30 ? (n / (1 << 30)).toFixed(1) + " GB" : Math.round(n / (1 << 20)) + " MB";
 const fmtDate = (t) => { if (!t) return ""; const d = new Date(t * 1000); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
 const seasonName = (sn) => (sn === 0 ? "特別篇" : sn < 0 ? "未分類" : `第 ${sn} 季`);
@@ -137,6 +138,15 @@ function setView(v) {
   if (v === "tasks") renderTasks();
   if (v === "settings") loadSettings();
 }
+// TMDB API 非設不可: 沒設時齒輪(設定頁籤)亮紅燈, 進設定頁也有紅框警示。
+const tmdbMissing = () => state.settings && !state.settings.tmdb_key_set;
+const syncTmdbWarn = () => {
+  const b = $("#settingsBtn");
+  if (b) {
+    b.classList.toggle("tmdb-missing", tmdbMissing());
+    b.title = tmdbMissing() ? "尚未設定 TMDB API Key — 刮削無法使用，請先到設定填寫" : "";
+  }
+};
 $$("#tabs button").forEach((b) => (b.onclick = () => setView(b.dataset.view)));
 
 let libSeq = 0;
@@ -794,15 +804,15 @@ $("#selActs").onclick = (e) => {
       if (!confirmBox(`從媒體庫移除 ${ids.length} 項？檔案不會動，下次更新資料來源時會再出現。`)) return;
       await api(`/api/${k}/remove`, { method: "POST", body: { ids } }); toast("已移除"); setSelecting(false); loadLibrary();
     }],
-    ["刪除檔案（移到 .deletedByTMM）…", () => deleteItems(k, ids)],
+    ["刪除（只刪資料與附屬檔，影片保留）…", () => deleteItems(k, ids)],
   ]);
 };
 async function deleteItems(k, ids, episodeIds) {
-  const what = episodeIds ? `${episodeIds.length} 個集數檔案` : `${ids.length} 項（含整個${k === "shows" ? "劇集資料夾" : "電影資料夾或檔案"}）`;
-  if (!confirmBox(`刪除 ${what}？\n\n檔案會搬到資料來源底下的 .deletedByTMM 資料夾（同 TMM），要復原可以自己搬回來。`)) return false;
+  const what = episodeIds ? `${episodeIds.length} 個集數` : `${ids.length} 項`;
+  if (!confirmBox(`刪除 ${what}？\n\n只刪資料庫紀錄與附屬檔（NFO/圖片/字幕搬到資料來源底下的 .deletedByTMM）；影片本體絕對不動，仍留在原地。`)) return false;
   try {
     const r = await api(`/api/${k}/delete`, { method: "POST", body: { ids: ids || [], episode_ids: episodeIds || [] } });
-    toast(`已搬到 .deletedByTMM：${r.moved.length} 個`);
+    toast(`已刪除（影片保留），附屬檔已搬到 .deletedByTMM：${r.moved.length} 個`);
   } catch (e) { toast(e.message, true); return false; }
   setSelecting(false); loadLibrary(); return true;
 }
@@ -939,7 +949,7 @@ async function openDetail(id, kind) {
     [it.locked ? "解除鎖定" : "鎖定（不刮削、不改名、不清除）", async () => { await flags([it.id], { locked: !it.locked }, it.locked ? "已解除鎖定" : "已鎖定", k); openDetail(it.id, k); }],
     [it.ignored ? "取消忽略" : "忽略（不刮）", async () => { await setIgnored([it.id], !it.ignored); openDetail(it.id, k); }],
     ["—"],
-    ["刪除檔案（移到 .deletedByTMM）…", async () => { if (await deleteItems(k, [it.id])) dlg.close(); }],
+    ["刪除（只刪資料與附屬檔，影片保留）…", async () => { if (await deleteItems(k, [it.id])) dlg.close(); }],
   ]);
   if (!dlg.open) dlg.showModal();
 }
@@ -1128,7 +1138,7 @@ function episodesTab(box, it) {
   $("#epActs").onclick = (e) => openMenu(e.currentTarget, [
     ["標成已看", async () => { await api("/api/shows/flags", { method: "POST", body: { episode_ids: checked(), watched: true } }); openDetail(it.id, "shows"); }],
     ["標成未看", async () => { await api("/api/shows/flags", { method: "POST", body: { episode_ids: checked(), watched: false } }); openDetail(it.id, "shows"); }],
-    ["刪除這些集數的檔案（移到 .deletedByTMM）…", async () => { if (await deleteItems("shows", null, checked())) openDetail(it.id, "shows"); }],
+    ["刪除這些集數（影片保留，只刪資料與附屬檔）…", async () => { if (await deleteItems("shows", null, checked())) openDetail(it.id, "shows"); }],
   ]);
   const saveMiss = (patch) => { saveUi({ showMissing: { ...showMissing, ...patch } }); episodesTab(box, it); };
   $("#mOn").onchange = (e) => saveMiss({ on: e.target.checked });
@@ -1202,7 +1212,7 @@ async function openEpisode(show, e) {
       <label><input type="checkbox" id="eW" ${e.watched ? "checked" : ""}> 已看過</label>
       <div class="spacer"></div>
       ${e.manual_se ? `<button id="eClear" class="ghost">清除手動指定</button>` : ""}
-      <button id="eDel" class="ghost">刪除檔案…</button>
+      <button id="eDel" class="ghost">刪除（只刪資料與附屬檔，影片保留）…</button>
     </div>
     <div class="ctabs" id="eTabs"><button class="on" data-t="nfo" title="自己填這一集的標題、簡介、播出日…，寫成這個檔案的 NFO；可以先從別集複製再微調">NFO 編輯</button>
       <button data-t="tmdb" title="指定這個檔案對應 TMDB 的哪一集，並從 TMDB 刮這一集">對應 TMDB</button></div>
@@ -1447,12 +1457,12 @@ function openChooser(k, it, seq) {
     <input id="cy" type="number" style="width:100px" placeholder="${k === "shows" ? "首播年份" : "年份"}" value="${it.parsed_year || ""}"
       title="只帶檔名裡解析到的年份；電視劇是首播年份（例如 2011 版全職獵人 vs 1999 版）">
     <select id="clang" title="搜尋與刮削的語言（同 TMM 對話框的語言選單）">${LANGS.map(([c, l]) => `<option value="${c}" ${c === lang ? "selected" : ""}>${l}</option>`).join("")}</select>
-    <button class="primary" id="cgo">搜尋</button>${state.settings?.llm_enabled && (state.settings?.llm_key_set || state.settings?.llm_provider === "local") ? `<button id="cai" title="請 AI 根據檔名、資料夾名猜幾組搜尋字，再去 TMDB 搜（結果仍由你確認）">AI 協助搜尋</button>` : ""}${seq ? "" : `<button onclick="this.closest('dialog').close()">取消</button>`}</div>
+    <button class="primary" id="cgo">搜尋</button>${state.settings?.llm_enabled && state.settings?.llm_resolved_ok ? `<button id="cai" title="AI 上網查資料並核對 TMDB，找可刮的候選（含特別篇）——只找身分，寫入仍走 TMDB 刮削">AI 協助搜尋</button><button id="cai2" title="AI 上網爬完整 metadata 草稿（含劇情與圖片），預覽確認後直接寫入 NFO（約 2～4 分鐘）">AI 刮削</button>` : ""}${seq ? "" : `<button onclick="this.closest('dialog').close()">取消</button>`}</div>
     ${(it.search_explain || []).length ? `<details class="explain"><summary>搜尋字怎麼來的？</summary>
       <ol>${it.search_explain.map((l) => `<li>${esc(l)}</li>`).join("")}</ol>
       <div class="hint">不對就直接改上面的字再按搜尋。分數＝TMDB 結果和搜尋字的相似度（0～1，同年份加分），綠色＝達到自動配對門檻。</div></details>` : ""}
     <details class="explain" id="copts"><summary>刮削選項（要抓哪些欄位和圖片、要不要覆蓋）</summary><div id="coptsBody"><p class="hint">讀取中…</p></div></details>
-    <div class="chsplit"><div class="results" id="cres"></div><div class="cdet" id="cdet"><p class="empty">點左邊的結果看詳細資料，確認後按「刮削這一筆」（雙擊直接刮）</p></div></div></div>`;
+    <div class="chsplit"><div class="results" id="cres"></div><div class="cdet" id="cdet"><p class="empty">← 左邊是搜尋結果清單（TMDB 或 AI 草稿）。<br>點任意一筆，右邊顯示劇情/海報預覽；<br>滿意就按右邊的「刮削這一筆」寫入（或在清單雙擊該筆直接刮）。<br>AI 刮削模式時，右邊改顯示草稿摘要。</p></div></div></div>`;
   let finish = () => {};
   const result = new Promise((res) => (finish = (v) => { dlg.onclose = null; res(v); }));
   dlg.onclose = () => finish("stop");
@@ -1553,27 +1563,206 @@ function openChooser(k, it, seq) {
       if (b.dataset.m === mode) return;
       mode = b.dataset.m;
       $$("#chooserBody .ctabs button").forEach((x) => x.classList.toggle("on", x === b));
-      $("#cy").hidden = mode === "special"; if ($("#cai")) $("#cai").hidden = mode === "special";
+      $("#cy").hidden = mode === "special";
+      if ($("#cai")) $("#cai").hidden = mode === "special";
+      // 特別篇 AI 刮削可用 (認母劇+S00集號); cai2 不隱藏
+      if (typeof clearBusyBtn === "function") clearBusyBtn();
       $("#cdet").hidden = mode === "special";
       $("#cq").placeholder = mode === "special" ? "原作劇名" : "標題，或 tmdb:603 / tt0133093 / 網址";
       $("#cq").value = mode === "special" ? seriesGuess(it.search_title) : it.search_title;
       (mode === "special" ? runSpecial : run)();
     }));
   }
+  // ---- AI 刮削 (獨立手動功能): 爬網產草稿 -> 預覽確認 -> 寫 NFO+圖片。集數不處理。
+  let aiDraft = null;
+  const confBadge = (c) => {
+    if (c == null) return "";
+    const cls = c >= 0.8 ? "okc" : c >= 0.5 ? "warnc" : "errc";
+    return `<span class="aibadge2 ${cls}">信心 ${(+c).toFixed(2)}</span>`;
+  };
+  const fieldRow = (label, key, val, opts = {}) => {
+    const wide = opts.wide ? ' class="wide"' : "";
+    const ta = opts.ta ? `<textarea id="af-${key}" data-f="${key}" rows="${opts.rows || 3}">${esc(val)}</textarea>`
+      : `<input id="af-${key}" data-f="${key}" value="${esc(val)}" ${opts.type || ""} placeholder="${esc(opts.ph || "")}">`;
+    return `<div class="afrow"${wide}><span>${esc(label)}</span><div class="afctl">${ta}</div></div>`;
+  };
+  const listText = (key) => { const el = $(`#af-${key}`); return el ? el.value : ""; };
+  const renderAiPreview = (r) => {
+    const d = r.draft || {}, art = r.art || {};
+    const multi = (key, label) => fieldRow(label, key, (d[key] || []).join("、"), { ph: "多筆用頓號分隔" });
+    const actors = (d.actors || []).map((a, i) =>
+      `<div class="arow"><input data-actor="${i}-name" value="${esc(a.name)}" placeholder="演員"><input data-actor="${i}-role" value="${esc(a.role || "")}" placeholder="角色"><button type="button" class="ghost armdel" data-i="${i}" title="移除">✕</button></div>`).join("") ||
+      `<p class="hint">（AI 沒有找到演員資料）</p>`;
+    const artTile = (key, label) => {
+      const cands = (r.art_candidates || []).filter((c) => c.kind === key && c.url);
+      const primary = art[key] || (cands[0] && cands[0].url) || "";
+      const first = cands.find((c) => c.url === primary) || cands[0];
+      const alts = cands.filter((c) => c.url !== primary).slice(0, 4);
+      let host = "";
+      try { host = primary ? new URL(primary).hostname : ""; } catch (e) {}
+      const swap = alts.length ? `<div class="row" style="flex-wrap:wrap;gap:4px;margin-top:4px">${alts.map((c, i) =>
+        `<button type="button" class="ghost art-choose" data-k="${key}" data-u="${esc(c.url)}" title="${esc(c.source || c.url)}" style="padding:2px 6px;font-size:11px">換候選 ${i + 1}</button>`).join("")}</div>` : "";
+      return `<div class="atile aiart"><div class="aimg ${key === "poster" ? "tall" : ""}" id="aimg-${key}">${primary ? `<img src="${esc(primary)}" loading="lazy" onerror="this.parentNode.textContent='圖片載入失敗'">` : `<span>沒有找到${esc(label)}</span>`}</div>
+        <label class="hint"><input type="checkbox" id="aart-${key}" ${primary ? "checked" : ""}> ${esc(label)}</label>
+        <input id="aurl-${key}" value="${esc(primary)}" placeholder="圖片網址（可貼新網址)" spellcheck="false" style="width:100%">
+        <div class="hint mono">${esc(host)}${first && first.source ? ` · 來源：${esc(first.source)}` : ""}</div>${swap}</div>`;
+    };
+    const sp = r.special || {};
+    const spHead = r.mode === "special" ? `<span class="hint">特別篇：母劇「${esc(sp.show_title || "")}」${sp.episode_hint ? ` · 暫定集號 S00E${String(sp.episode_hint).padStart(2, "0")}` : ""} · 集名「${esc(sp.episode_title || "（未定）")}」${sp.episode_hint_basis ? `（依據：${esc(sp.episode_hint_basis)}）` : ""}。寫入時會先對 TMDB 第 0 季清單，無對齊才用本草稿。</span>` : "";
+    $("#cres").innerHTML = `<div class="aihead"><b>${r.mode === "special" ? "AI 特別篇刮削草稿" : "AI 刮削草稿"}</b> ${confBadge(r.confidence)} <span class="aibadge">AI</span>
+      ${k === "shows" ? `<span class="hint">只寫劇集主 NFO（tvshow.nfo），集數不處理（沿用檔名解析的編號）</span>` : ""}${spHead}</div>
+      ${r.note ? `<p class="hint" style="margin:4px 0">${esc(r.note)}</p>` : ""}
+      ${(r.warnings || []).length ? `<p class="msgline">⚠ ${r.warnings.map(esc).join("；")}</p>` : ""}
+      <div class="aigrid">
+        ${fieldRow("標題", "title", d.title || "", { wide: true })}
+        ${fieldRow("原始標題", "original_title", d.original_title || "")}
+        <div class="afrow"><span>年份／日期</span><div class="afctl row"><input id="af-year" data-f="year" value="${esc(d.year ?? "")}" style="width:90px" placeholder="1994"><input id="af-premiered" data-f="premiered" value="${esc(d.premiered || "")}" placeholder="YYYY-MM-DD"></div></div>
+        ${fieldRow("標語", "tagline", d.tagline || "")}
+        ${fieldRow("劇情簡介", "plot", d.plot || "", { wide: true, ta: true, rows: 5 })}
+        ${multi("genres", "類型")}
+        ${multi("countries", "國家")}
+        ${multi("studios", "製作公司")}
+        ${multi("directors", "導演")}
+        ${multi("writers", "編劇")}
+        <div class="afrow"><span>分級</span><div class="afctl"><input id="af-mpaa" data-f="mpaa" value="${esc(d.mpaa || "")}" placeholder="PG-13 / TV-MA / 保護級"></div></div>
+        ${k === "movies" ? fieldRow("片長（分）", "runtime", d.runtime ?? "", { type: 'inputmode="numeric"' }) : ""}
+        ${k === "shows" ? fieldRow("播出狀態", "status", d.status || "", { ph: "Ended / Returning Series" }) : ""}
+        ${multi("tags", "標籤")}
+        <div class="afrow wide"><span>演員</span><div class="afctl"><div id="aActors">${actors}</div>
+          <button type="button" class="ghost" id="aActorAdd">＋ 加一位演員</button></div></div>
+        ${d.rating != null ? `<div class="afrow wide"><span>評分</span><div class="afctl row"><label><input type="checkbox" id="af-rating-on" checked> 寫入評分</label>
+          <input id="af-rating" data-f="rating" value="${esc(d.rating)}" style="width:90px"><span class="hint">來源：<a href="${esc(d.rating_source || "#")}" target="_blank" rel="noopener">${esc(d.rating_source || "")}</a></span></div></div>` : ""}
+        <div class="afrow wide"><span>圖片</span><div class="afctl"><div class="arts" style="margin:0">${artTile("poster", "海報")}${artTile("fanart", "背景圖")}${artTile("clearlogo", "透明標誌")}</div></div></div>
+        ${(r.sources || []).length ? `<details class="explain" style="margin:0"><summary>查證來源（${r.sources.length}）</summary><ol>${r.sources.map((u) => `<li><a href="${esc(u)}" target="_blank" rel="noopener">${esc(u)}</a></li>`).join("")}</ol></details>` : ""}
+        ${(r.trace || []).length ? `<details class="explain" style="margin:0"><summary>AI 查了什麼（${r.trace.length} 步）</summary><ol>${r.trace.map((l) => `<li>${esc(l)}</li>`).join("")}</ol></details>` : ""}
+        <div class="aifoot"><label class="hint"><input type="checkbox" id="aOverwrite" checked> 覆蓋既有資料</label>
+          <span class="spacer"></span><button type="button" id="aCancel">取消</button>
+          <button type="button" class="primary" id="aWrite">寫入 NFO</button></div>
+      </div>`;
+    // 右側詳情區: AI 預覽時顯示草稿摘要 (不再留 TMDB 選擇器的說明空框)
+    const mid = $("#cdet");
+    if (mid) {
+      const sumArt = art.poster || (r.art_candidates || []).find((c) => c.kind === "poster")?.url || "";
+      mid.innerHTML = `<div class="aisum"><div class="row" style="align-items:flex-start;gap:12px">
+        ${sumArt ? `<img src="${esc(sumArt)}" class="dp">` : ""}
+        <div style="flex:1;min-width:0"><h3 style="margin:0">AI 草稿摘要</h3>
+        <div class="hint">${esc(d.title || "")} ${d.year ? `(${esc(d.year)})` : ""} · ${esc(d.original_title || "")}</div>
+        <p class="plot">${esc((d.plot || "").slice(0, 420))}</p>
+        <div class="hint">欄位在左側編輯，右下「寫入 NFO」才會寫檔。集數不處理。</div></div></div></div>`;
+    }
+    $$("#cres .art-choose").forEach((b) => (b.onclick = () => {
+      const k2 = b.dataset.k, u = b.dataset.u;
+      const inp = $(`#aurl-${k2}`), box2 = $(`#aimg-${k2}`);
+      if (inp) inp.value = u;
+      if (box2) box2.innerHTML = `<img src="${esc(u)}" loading="lazy" onerror="this.parentNode.textContent='圖片載入失敗'">`;
+      const ck = $(`#aart-${k2}`); if (ck) ck.checked = true;
+    }));
+    const box = $(".aigrid", $("#cres"));
+    const keepScroll = () => { const y = box.scrollTop; return y; };
+    const restoreScroll = (y) => { box.scrollTop = y; };
+    $("#aActorAdd").onclick = () => {
+      const i = $$("#aActors .arow").length;
+      $("#aActors").insertAdjacentHTML("beforeend", `<div class="arow"><input data-actor="${i}-name" placeholder="演員"><input data-actor="${i}-role" placeholder="角色"><button type="button" class="ghost armdel" data-i="${i}" title="移除">✕</button></div>`);
+    };
+    $$("#aActors .armdel").forEach((b) => (b.onclick = () => b.closest(".arow").remove()));
+    $("#aCancel").onclick = () => { aiDraft = null; clearBusyBtn(); run(); };
+    $("#aWrite").onclick = async () => {
+      const g = (id) => { const el = $(id); return el ? el.value.trim() : ""; };
+      const split = (id) => g(id).split(/[、,，]/).map((x) => x.trim()).filter(Boolean);
+      const isSpecial = r.mode === "special";
+      const draft = {
+        type: k === "movies" ? "movie" : "tv",
+        ...(isSpecial ? { special: r.special || {}, show_title: r.special?.show_title || "", episode_title: r.special?.episode_title || "", episode_hint: r.special?.episode_hint ?? null, episode_hint_basis: r.special?.episode_hint_basis || "" } : {}),
+        confidence: r.confidence, note: r.note || "",
+        title: g("#af-title"), original_title: g("#af-original_title"), tagline: g("#af-tagline") || null,
+        plot: g("#af-plot"), year: g("#af-year") ? +g("#af-year") : null, premiered: g("#af-premiered") || null,
+        runtime: g("#af-runtime") ? +g("#af-runtime") : null, certification: g("#af-mpaa") || null,
+        genres: split("#af-genres"), countries: split("#af-countries"), studios: split("#af-studios"),
+        directors: split("#af-directors"), writers: split("#af-writers"), tags: split("#af-tags"),
+        status: g("#af-status") || null,
+        actors: $$("#aActors .arow").map((row) => ({ name: $("[data-actor$='-name']", row)?.value.trim() || "", role: $("[data-actor$='-role']", row)?.value.trim() || "" })).filter((a) => a.name),
+        rating: $("#af-rating-on")?.checked ? (+g("#af-rating") || null) : null,
+        rating_source: $("#af-rating") && d.rating != null ? (d.rating_source || "") : null,
+        art: {
+          poster: $("#aart-poster")?.checked ? g("#aurl-poster") : null,
+          fanart: $("#aart-fanart")?.checked ? g("#aurl-fanart") : null,
+          clearlogo: $("#aart-clearlogo")?.checked ? g("#aurl-clearlogo") : null,
+        },
+        sources: r.sources || [],
+      };
+      const y = keepScroll();
+      $("#aWrite").disabled = true; $("#aWrite").textContent = "寫入中…";
+      try {
+        const res = await api(`/api/${k}/${it.id}/ai-scrape-write`, { method: "POST",
+          body: { draft, mode: isSpecial ? "special" : "", opts: { ...curOpts(), overwrite: $("#aOverwrite").checked }, confirm: true } });
+        toast(isSpecial ? "已用 AI 特別篇刮削寫入 NFO" : "已用 AI 刮削寫入 NFO（含圖片下載）");
+        afterScrape({ result: res.result, item: res.item });
+      } catch (e) {
+        toast(e.message, true);
+        $("#aWrite").disabled = false; $("#aWrite").textContent = "寫入 NFO";
+        restoreScroll(y);
+      }
+    };
+    box.scrollTop = 0;
+  };
+  // 搜尋列三按鈕 (搜尋/AI協助搜尋/AI刮削) 行為一致: 按下高亮 .on + 其餘停用,
+  // 執行中不可重複觸發; 結束 (成功/錯誤/取消預覽) 才解除高亮還原.
+  const setBusyBtn = (activeId) => {
+    ["#cgo", "#cai", "#cai2"].forEach((id) => {
+      const b = $(id);
+      if (!b) return;
+      const on = id === activeId;
+      b.classList.toggle("on", on);
+      b.disabled = !on && !!activeId;
+      if (on) b.classList.add("busy"); else b.classList.remove("busy");
+    });
+  };
+  const clearBusyBtn = () => setBusyBtn(null);
+  const aiScrape = async () => {
+    const isSpecial = mode === "special";
+    setBusyBtn("#cai2");
+    $("#cres").innerHTML = `<p class="empty">${isSpecial ? "AI 正在認母劇與特別篇集數、上網查資料…" : "AI 正在上網查資料、找圖片…"}（約 2～4 分鐘）</p>`;
+    try {
+      const p = new URLSearchParams({ q: isSpecial ? seriesGuess($("#cq").value) : $("#cq").value });
+      if (isSpecial) p.set("mode", "special");
+      aiDraft = await api(`/api/${k}/${it.id}/ai-scrape-draft?${p}`, { method: "POST" });
+      renderAiPreview(aiDraft);
+    } catch (e) {
+      $("#cres").innerHTML = `<p class="empty">${esc(e.message)}</p>`;
+      clearBusyBtn();
+    }
+  };
+  // 普通搜尋失敗時的提示 (多語系走 i18n 字典): 明確區分旁邊兩個 AI 按鈕, 不再自動猜關鍵字。
+  const noResultHint = () => {
+    const hasAi = state.settings?.llm_enabled && state.settings?.llm_resolved_ok;
+    if (!hasAi) return `<p class="empty">沒有結果，換個關鍵字試試，或直接輸入 TMDB/IMDb 編號</p>`;
+    return `<div class="hint" style="margin:6px 0 10px">
+      <b>TMDB 沒有結果。</b>可用旁邊兩個 AI 功能：<br>
+      ・<b>AI 協助搜尋</b>：AI 上網查證後找 TMDB 候選（含電視劇特別篇 S00 集數）。<br>
+      ・<b>AI 刮削</b>：AI 上網爬完整資料（劇情與圖片）產草稿，預覽確認後直接寫入 NFO。<br>
+      也可以改關鍵字（試短母劇名）或輸入 TMDB/IMDb 編號再搜尋。</div>
+      <p class="empty">沒有結果</p>`;
+  };
   const run = async (useAi) => {
     if (mode === "special") return runSpecial();
-    const agentMode = useAi === true && state.settings?.llm_agent !== false;
-    $("#cres").innerHTML = `<p class="empty">${agentMode ? "AI 正在上網查資料、核對 TMDB…（可能要 30～60 秒）" : useAi === true ? "AI 思考中…（約 5～15 秒）" : "搜尋中…"}</p>`;
+    setBusyBtn(useAi === true ? "#cai" : "#cgo");
     try {
       const p = new URLSearchParams({ q: $("#cq").value, language: $("#clang").value });
-      if (useAi === true) p.set("ai", "1");
       if ($("#cy").value) p.set("year", $("#cy").value);
-      const r = await api(agentMode ? `/api/${k}/${it.id}/ai-search?${p}` : `/api/${k}/${it.id}/search?${p}`);
+      if (useAi === true) {
+        if (state.settings?.llm_agent === false) {
+          $("#cres").innerHTML = `<p class="empty">AI 功能需要開啟「讓 AI 上網查資料」（設定頁 → AI 搜尋輔助）</p>`;
+          clearBusyBtn(); return;
+        }
+        $("#cres").innerHTML = `<p class="empty">AI 正在上網查資料、核對 TMDB…（可能要 30～60 秒）</p>`;
+      } else {
+        $("#cres").innerHTML = `<p class="empty">搜尋中…</p>`;
+      }
+      const r = await api(useAi === true ? `/api/${k}/${it.id}/ai-search?${p}` : `/api/${k}/${it.id}/search?${p}`);
       const thr = state.settings?.scraper_threshold || .75;
       const traceNote = r.trace ? `<details class="explain" style="margin:0 0 6px"><summary>AI 查了什麼（${r.trace.length} 步）</summary><ol>${r.trace.map((l) => `<li>${esc(l)}</li>`).join("")}</ol></details>
         ${r.note ? `<p class="hint" style="margin:0 0 6px">${esc(r.note)}</p>` : ""}` : "";
-      const aiNote = traceNote + (r.ai ? `<p class="hint aiq" style="margin:0 0 6px">${r.ai.error ? "AI：" + esc(r.ai.error)
-        : r.ai.queries.length ? "AI 建議的搜尋字：" + r.ai.queries.map((q) => `<a href="#" class="aiqq">${esc(q)}</a>`).join("、") : "AI 沒有建議"}</p>` : "");
+      const aiNote = traceNote;
       const spBlock = (r.specials || []).map((s) => `
         <div class="res" data-sptv="${s.tv_id}" data-spep="${s.episode}"><div class="noimg wide"></div>
           <div><b>${esc(s.tv_title)}　SP${String(s.episode).padStart(2, "0")}　${esc(s.name || "")}</b> <span class="aibadge">AI</span> ${s.air_date ? `<span class="hint">${esc(s.air_date)}</span>` : ""}
@@ -1586,24 +1775,43 @@ function openChooser(k, it, seq) {
           ${c.reason ? `<div class="aireason">AI：${esc(c.reason)}</div>` : ""}
           ${c.in_library ? `<span class="warnc" title="這部已經在媒體庫裡（另一個項目）">⚠ 已在媒體庫</span>` : ""}
           <div class="sub" style="color:var(--muted)">${esc(c.original_title)} · ${c.tmdb_id}</div><div class="ov">${esc(c.overview)}</div></div></div>`).join("")
-        : (r.specials || []).length ? "" : `<p class="empty">沒有結果，換個關鍵字試試，或直接輸入 TMDB/IMDb 編號</p>`);
-      $$("#cres [data-sptv]").forEach((el) => (el.onclick = async () => {
-        if (!confirmBox(`把這個檔案刮成：${el.querySelector("b").textContent.replace(/\s+/g, " ")}`)) return;
+        : (r.specials || []).length ? "" : noResultHint());
+      // 特別篇卡: 點一下 -> 右側預覽 (showDetails 走 TV 路徑); 雙擊/按鈕 -> 直接 scrape-special。
+      // (原本 onclick 直接刮 + confirm, 且被下面 .res 綁定覆蓋成 showDetails(undefined) -> 右側空白、雙擊無效)
+      const scrapeSpecial = async (tvId, ep) => {
         $("#cres").innerHTML = `<p class="empty">刮削中…</p>`;
-        try { afterScrape(await api(`/api/movies/${it.id}/scrape-special`, { method: "POST", body: { tv_id: +el.dataset.sptv, episode: +el.dataset.spep } })); }
-        catch (er) { toast(er.message, true); }
-      }));
-      $$("#cres .aiqq").forEach((x) => (x.onclick = (e) => { e.preventDefault(); $("#cq").value = x.textContent; run(); }));
-      $$("#cres .res").forEach((el) => {
+        try { afterScrape(await api(`/api/movies/${it.id}/scrape-special`, { method: "POST", body: { tv_id: +tvId, episode: +ep } })); }
+        catch (er) { toast(er.message, true); run(); }
+      };
+      const showSpecialDetail = (s) => {
+        $$("#cres .res").forEach((x) => x.classList.toggle("on", x.dataset.sptv === String(s.tv_id) && x.dataset.spep === String(s.episode)));
+        $("#cdet").innerHTML = `<div class="row" style="align-items:flex-start;gap:12px">
+          <div style="flex:1;min-width:0"><h3 style="margin:0 0 4px">${esc(s.tv_title || "")}　SP${String(s.episode).padStart(2, "0")}</h3>
+          <div class="sub">${esc(s.name || "")} ${s.air_date ? `(${esc(s.air_date)})` : ""} <span class="aibadge">AI</span></div>
+          <p class="plot">${esc(s.overview || "（無簡介）")}</p>
+          ${s.reason ? `<div class="aireason">AI：${esc(s.reason)}</div>` : ""}
+          <div class="hint">電視劇特別篇（第 0 季）· TMDB ${esc(s.tv_id)}</div>
+          <div class="actions"><button class="primary sp-scrape" data-tv="${esc(s.tv_id)}" data-ep="${esc(s.episode)}">刮削這一筆</button></div></div></div>`;
+        const b = $("#cdet .sp-scrape");
+        if (b) b.onclick = () => scrapeSpecial(b.dataset.tv, b.dataset.ep);
+      };
+      $$("#cres [data-sptv]").forEach((el) => {
+        const s = (r.specials || []).find((x) => String(x.tv_id) === el.dataset.sptv && String(x.episode) === el.dataset.spep);
+        el.onclick = () => { if (s) showSpecialDetail(s); };
+        el.ondblclick = () => scrapeSpecial(el.dataset.sptv, el.dataset.spep);
+      });
+      $$("#cres .res[data-id]").forEach((el) => {
         const c = r.results.find((x) => x.tmdb_id === +el.dataset.id);
         el.onclick = () => showDetails(c);
         el.ondblclick = () => scrapeId(c.tmdb_id);
       });
       if (r.results.length) showDetails(r.results[0]);
-    } catch (e) { $("#cres").innerHTML = `<p class="empty">${esc(e.message)}</p>`; }
+      clearBusyBtn();
+    } catch (e) { $("#cres").innerHTML = `<p class="empty">${esc(e.message)}</p>`; clearBusyBtn(); }
   };
   $("#cgo").onclick = () => run();
   if ($("#cai")) $("#cai").onclick = () => run(true);
+  if ($("#cai2")) $("#cai2").onclick = () => aiScrape();
   $("#clang").onchange = () => { if ($("#coptsBody .o-lang")) $("#coptsBody .o-lang").value = $("#clang").value; run(); };
   $("#cq").onkeydown = (e) => { if (e.key === "Enter") run(); };
   if (seq) {
@@ -1791,9 +1999,8 @@ const FIELDS = [
   ["image_size", "下載圖片尺寸", "select", "", IMG_SIZES],
   ["fanart_key", "fanart.tv 金鑰", "password", "選填。橫幅、透明圖、光碟圖、角色圖、季橫幅只有 fanart.tv 有（fanart.tv → 個人資料 → API Key）"],
   ["h", "AI 搜尋輔助（選填）"],
-  ["llm_enabled", "啟用", "bool", "搜尋 TMDB 找不到時，請 AI 根據檔名、資料夾名猜搜尋字。AI 只提供搜尋字，結果仍由你在候選清單確認。檔名和路徑會送到下面的服務"],
-  ["llm_auto", "沒結果時自動問 AI", "bool", "沒結果時先快速猜幾組搜尋字（不上網）。關掉的話，只有按搜尋視窗的「AI 協助搜尋」才會問"],
-  ["llm_agent", "讓 AI 上網查資料", "bool", "按「AI 協助搜尋」時，AI 可以自己上網搜尋、讀網頁、查 TMDB 再回答（較慢，約 30～60 秒；搜尋關鍵字和網頁網址會送出）。所有結果仍由你確認"],
+  ["llm_enabled", "啟用", "bool", "啟用下面兩種 AI 功能（搜尋視窗的「AI 協助搜尋」與「AI 刮削」）；檔名和路徑會送到下面的服務"],
+  ["llm_agent", "讓 AI 上網查資料", "bool", "兩個 AI 功能都靠上網查證：協助搜尋找 TMDB 候選（含特別篇集）、AI 刮削產完整草稿。關掉的話兩個按鈕都不會動作"],
   ["llm_search_provider", "網路搜尋服務", "select", "AI 上網用的搜尋引擎。免金鑰那個直接可用；Brave、Tavily 要填金鑰；SearXNG 填自架網址", [["free", "免金鑰（Bing／DuckDuckGo）"], ["brave", "Brave Search"], ["tavily", "Tavily"], ["searxng", "SearXNG（自架）"]]],
   ["llm_search_key", "搜尋服務金鑰", "password", "只有 Brave、Tavily 需要"],
   ["llm_search_url", "SearXNG 網址", "text", "例：http://localhost:8080（要開啟 JSON 輸出）"],
@@ -1855,10 +2062,16 @@ function fieldHtml([k, label, type, hint, extra], v) {
     input = `<div class="tags edit" data-k="${k}">${(v || []).map(tagHtml).join("")}
       <input class="tagin" placeholder="輸入後按 Enter"></div>`;
   } else if (type === "llm") {
-    input = `<div class="llmbox"><div class="row"><select id="llmProv"></select></div>
-      <div class="row"><input type="password" id="llmKey" placeholder="API Key" autocomplete="off" style="flex:1"><button type="button" id="llmLoad" title="用這把金鑰向服務查有哪些可以用的模型">載入模型清單</button></div>
-      <div class="row"><input type="text" id="llmModel" list="llmModels" placeholder="模型：從清單選，或直接輸入名稱" autocomplete="off" style="flex:1"><datalist id="llmModels"></datalist></div>
-      <div class="row"><input type="text" id="llmUrl" placeholder="服務網址" spellcheck="false" style="flex:1"></div>
+    input = `<div class="llmbox">
+      <div class="row"><label class="hint" style="flex:none">啟用模型</label><select id="llmActive" title="目前啟用的供應商／模型（全站共用，儲存後自動切到新模型）" style="flex:1"></select></div>
+      <div class="row"><select id="llmProv"></select><span class="hint">選擇範本後填金鑰</span></div>
+      <div class="row" id="llmUrlRow"><input type="text" id="llmUrl" placeholder="服務網址（OpenAI 相容，會呼叫 /chat/completions 與 /models）" spellcheck="false" style="flex:1"></div>
+      <div class="hint" id="llmFixedUrl" hidden></div>
+      <div class="row"><input type="password" id="llmKey" placeholder="API 金鑰" autocomplete="off" style="flex:1"></div>
+      <div class="row"><input type="text" id="llmModelFilter" placeholder="🔎 篩選模型清單…" style="flex:1"></div>
+      <div class="row"><button type="button" id="llmLoad" title="用這把金鑰向服務查有哪些可以用的模型">⇩ 自動偵測模型 (Auto-fill)</button>
+        <button type="button" class="primary" id="llmSave">儲存並啟用</button></div>
+      <div class="llmlist" id="llmModelList"><p class="hint">請先填 API Key 並點擊自動偵測</p></div>
       <div class="hint" id="llmNote"></div></div>`;
   } else if (type === "regex") {
     input = `<textarea name="${k}" spellcheck="false">${esc((v || []).join("\n"))}</textarea>`;
@@ -1887,7 +2100,8 @@ async function loadSettings() {
       <option value="auto" ${LP === "auto" ? "selected" : ""}>跟隨系統語言</option>
       ${I18N.LANGS.map(([c, n]) => `<option value="${c}" ${LP === c ? "selected" : ""}>${n}</option>`).join("")}</select></div>
       <div class="hint">切換後會重新載入頁面</div>` : "";
-  f.innerHTML = langRow + FIELDS.map((d) => (d[0] === "h" ? `<h3>${d[1]}</h3>` : fieldHtml(d, s[d[0]]))).join("") +
+  const tmdbAlert = tmdbMissing() ? `<div class="tmdb-alert">⚠ 尚未設定 TMDB API Key：沒有金鑰就無法搜尋與刮削。請在下方「API Key」欄位貼上金鑰並儲存（themoviedb.org → 設定 → API）。</div>` : "";
+  f.innerHTML = langRow + tmdbAlert + FIELDS.map((d) => (d[0] === "h" ? `<h3>${d[1]}</h3>` : fieldHtml(d, s[d[0]]))).join("") +
     `<div class="bar"><button class="primary" type="submit">儲存</button>
     <button type="button" id="testKey">測試 TMDB</button>
     <button type="button" id="testLlm">測試 AI</button>
@@ -1947,7 +2161,7 @@ async function loadSettings() {
       else if (type === "range" || k === "concurrency" || k === "llm_timeout") body[k] = +f.elements[k].value;
       else body[k] = f.elements[k].value;
     }
-    try { state.settings = await api("/api/settings", { method: "PUT", body }); state.opts = null; toast("已儲存"); loadSettings(); } catch (err) { toast(err.message, true); }
+    try { state.settings = await api("/api/settings", { method: "PUT", body }); state.opts = null; syncTmdbWarn(); toast("已儲存"); loadSettings(); } catch (err) { toast(err.message, true); }
   };
   $("#testKey").onclick = async () => {
     const typed = f.elements.tmdb_key.value;
@@ -1965,50 +2179,121 @@ async function loadSettings() {
   };
   $("#importTmm").onclick = async () => {
     if (!confirmBox("用 TMM 的 movies.json / tvShows.json 覆蓋目前的來源、改名、刮削項目等設定？")) return;
-    try { const r = await api("/api/settings/import-tmm", { method: "POST" }); toast("已匯入：" + r.imported.join(", ")); state.opts = null; loadSettings(); } catch (e) { toast(e.message, true); }
+    try { const r = await api("/api/settings/import-tmm", { method: "POST" }); toast("已匯入：" + r.imported.join(", ")); state.opts = null; syncTmdbWarn(); loadSettings(); } catch (e) { toast(e.message, true); }
   };
 }
 
-// ---- AI provider block of the settings page: provider presets, per-provider key/model, model list from the API
-function wireLlm(f, s, providers) {
-  const profiles = JSON.parse(JSON.stringify(s.llm_profiles || {}));
-  let cur = s.llm_provider || "meta";
-  // the flat fields hold the ACTIVE provider (older saves had no profile yet)
-  if (!profiles[cur]) profiles[cur] = { key: s.llm_key || "", model: s.llm_model || "", base_url: s.llm_base_url || "" };
-  const P = (id) => providers.find((p) => p.id === id) || { id, name: id, base_url: "", model: "" };
-  const sel = $("#llmProv");
-  sel.innerHTML = providers.map((p) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join("");
-  const stash = () => { profiles[cur] = { key: $("#llmKey").value, model: $("#llmModel").value.trim(), base_url: $("#llmUrl").value.trim() }; };
-  const show = (id) => {
-    cur = id; sel.value = id;
-    const p = P(id), pr = profiles[id] || {};
-    $("#llmKey").value = pr.key || "";
-    $("#llmKey").placeholder = p.no_key ? "不需要金鑰（自架服務可留空）" : "API Key";
-    $("#llmModel").value = pr.model || p.model || "";
-    $("#llmUrl").value = pr.base_url || p.base_url || "";
-    $("#llmModels").innerHTML = "";
-    $("#llmNote").textContent = p.id === "custom" ? "填 OpenAI 相容服務的網址（會呼叫「網址/chat/completions」和「網址/models」）。"
-      : "金鑰貼上後按「載入模型清單」。網址已預設好，有需要才改。";
-    if (pr.key || p.no_key) load(true);
+// ---- AI provider block (docgraphical logic, tmm-web CSS):
+// presets -> (Cloud: fixed endpoint / Local: editable URL) -> Auto-fill models
+// -> pick ONE model -> Save & Activate (server-side current). Saved list:
+// test / delete. Active selector mirrors server truth.
+function wireLlm(f, s, data) {
+  const presets = (data && data.presets) || [];
+  const saved0 = (data && data.providers) || [];
+  const cur0 = (data && data.current) || {};
+  let fetched = [];
+  let picked = "";
+  const sel = $("#llmProv"), act = $("#llmActive"), listBox = $("#llmModelList");
+  const presetOf = () => presets.find((p) => p.id === sel.value) || presets[0] || { id: "custom", name: "自訂", base_url: "" };
+  // Active = 唯一日常入口 (optgroup 分組, 照 docgraphical loadProvActiveModel)。
+  // 已儲存供應商不再額外列一塊清單 — 同供應商重存即覆蓋只留一個模型, 列著也沒意義。
+  const renderActive = (providers, current) => {
+    act.innerHTML = "";
+    for (const p of providers) {
+      const g = document.createElement("optgroup");
+      g.label = (p.available === false ? "⚠ " : "") + (p.label || p.id);
+      for (const m of (p.models || [])) {
+        const o = document.createElement("option");
+        o.value = `${p.id}:${m}`;
+        o.textContent = m;
+        g.appendChild(o);
+      }
+      act.appendChild(g);
+    }
+    if (!act.querySelector("option")) act.innerHTML = `<option value="">（尚未設定供應商）</option>`;
+    const want = current.provider && current.model ? `${current.provider}:${current.model}` : "";
+    if (want && [...act.querySelectorAll("option")].some((o) => o.value === want)) act.value = want;
+    else if (saved0.length) { /* 保持首選, 與 server current 對齊由後端決定 */ }
   };
-  const load = async (quiet) => {
-    const b = $("#llmLoad"); b.disabled = true;
+  const refreshActive = async () => {
+    const d = await api("/api/llm/providers").catch(() => null);
+    if (d) renderActive(d.providers || [], d.current || {});
+  };
+  const renderModels = () => {
+    const q = ($("#llmModelFilter").value || "").toLowerCase();
+    const show = fetched.filter((m) => !q || m.toLowerCase().includes(q)).slice(0, 300);
+    listBox.innerHTML = show.length
+      ? show.map((m) => `<label class="llmmi"><input type="radio" name="llmPick" value="${esc(m)}" ${m === picked ? "checked" : ""}> ${esc(m)}</label>`).join("")
+      : `<p class="hint">請先填 API Key 並點擊自動偵測</p>`;
+    $$("input[name=llmPick]", listBox).forEach((r) => (r.onchange = () => (picked = r.value)));
+  };
+  const applyPreset = () => {
+    const p = presetOf();
+    const saved = saved0.find((x) => x.id === p.id);
+    $("#llmUrl").value = (saved && saved.base) || p.base_url || "";
+    $("#llmKey").value = "";
+    $("#llmKey").placeholder = saved ? "（已儲存，留空保留）" : (p.keyMode === "require" ? "API 金鑰 *" : "API 金鑰（可選/留空）");
+    const fixed = p.urlMode === "fixed";
+    $("#llmUrlRow").style.display = fixed ? "none" : "";
+    const fu = $("#llmFixedUrl");
+    fu.hidden = !fixed;
+    if (fixed) fu.innerHTML = `🌐 官方端點：<code>${esc(p.base_url)}</code>`;
+    fetched = []; picked = (saved && saved.models && saved.models[0]) || p.model || "";
+    if (picked) fetched = [picked];
+    renderModels();
+  };
+  const grp = (label) => `<optgroup label="${esc(label)}">`;
+  sel.innerHTML = `${grp("🌐 常見雲端服務商 (僅需 API Key)")}${presets.filter((p) => p.category === "Cloud").map((p) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join("")}</optgroup>` +
+    `${grp("🖥️ 本地與自建 (需指定 Base URL)")}${presets.filter((p) => p.category !== "Cloud").map((p) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join("")}</optgroup>`;
+  const curPreset = presets.find((p) => p.id === cur0.provider);
+  if (curPreset) sel.value = curPreset.id;
+  sel.onchange = applyPreset;
+  applyPreset();
+  renderActive(saved0, cur0);
+  refreshActive();
+  act.onchange = async () => {
+    const [provider, model] = act.value.split(/:(.*)/s).filter((x, i) => i < 2);
+    if (!provider) return;
+    try { await api("/api/llm/active", { method: "POST", body: { provider, model } }); toast(`已啟用 ${provider} / ${model}`); }
+    catch (e) { toast(e.message, true); }
+  };
+  $("#llmModelFilter").oninput = renderModels;
+  $("#llmLoad").onclick = async () => {
+    const base = $("#llmUrl").value.trim() || presetOf().base_url;
+    if (!base) { $("#llmNote").textContent = "❌ Base URL 不可為空"; return; }
+    $("#llmNote").textContent = "…偵測中";
     try {
-      const r = await api("/api/settings/llm-models", { method: "POST", body: { provider: cur, base_url: $("#llmUrl").value.trim(), key: $("#llmKey").value } });
-      $("#llmModels").innerHTML = r.models.map((m) => `<option value="${esc(m)}">`).join("");
-      $("#llmNote").textContent = `找到 ${r.models.length} 個可用模型，點模型欄選一個（也可以直接輸入）。`;
-      if (!$("#llmModel").value && r.models.length) $("#llmModel").value = r.models[0];
-    } catch (e) { $("#llmNote").textContent = e.message; if (!quiet) toast(e.message, true); }
-    b.disabled = false;
+      const r = await api("/api/llm/providers/models", { method: "POST", body: { base, key: $("#llmKey").value } });
+      fetched = r.models || [];
+      if (!picked || !fetched.includes(picked)) picked = fetched[0] || "";
+      renderModels();
+      $("#llmNote").textContent = fetched.length ? `✅ 已取得 ${fetched.length} 個可用模型，勾選一個再儲存（只會收錄勾選的那一個）` : "❌ 沒有模型（服務可能不提供清單，請確認網址與金鑰）";
+    } catch (e) { $("#llmNote").textContent = `❌ ${e.message}`; }
   };
-  sel.onchange = () => { stash(); show(sel.value); };
-  $("#llmLoad").onclick = () => load(false);
-  $("#llmKey").onchange = () => { if ($("#llmKey").value && !$("#llmKey").value.startsWith("•")) load(true); };
-  $("#llmModel").onfocus = () => { if (!$("#llmModels").children.length && ($("#llmKey").value || P(cur).no_key)) load(true); };
-  show(cur);
-  f._llm = { collect: () => { stash(); const a = profiles[cur] || {};
-    return { llm_provider: cur, llm_base_url: a.base_url, llm_model: a.model, llm_key: a.key, llm_profiles: profiles }; },
-    test: () => { stash(); const a = profiles[cur]; return { provider: cur, base_url: a.base_url, model: a.model, key: a.key }; } };
+  $("#llmSave").onclick = async () => {
+    const p = presetOf();
+    const base = $("#llmUrl").value.trim() || p.base_url;
+    if (!base) { $("#llmNote").textContent = "❌ Base URL 不可為空"; return; }
+    if (!picked) { $("#llmNote").textContent = "❌ 請先自動偵測並勾選一個模型"; return; }
+    try {
+      const r = await api("/api/llm/providers", { method: "POST",
+        body: { label: p.name, base, key: $("#llmKey").value, models: [picked] } });
+      await api("/api/llm/active", { method: "POST", body: { provider: r.provider.id, model: picked } }).catch(() => {});
+      try { localStorage.setItem("tmmweb-llm-model", JSON.stringify({ provider: r.provider.id, model: picked })); } catch (e) {}
+      toast(`✅ 已儲存並啟用 ${r.provider.id} → ${picked}`);
+      refreshActive();
+    } catch (e) { $("#llmNote").textContent = `❌ ${e.message}`; }
+  };
+  f._llm = {
+    collect: () => ({}),  // providers/active persist immediately via their own APIs
+    test: () => {
+      const d = (rResolvedCache || {});
+      return { provider: d.provider || cur0.provider || sel.value, base_url: d.base || presetOf().base_url,
+               model: d.model || picked || presetOf().model, key: "" };
+    },
+  };
+  let rResolvedCache = (data && data.resolved) || null;
+  api("/api/llm/providers").then((d) => { rResolvedCache = d.resolved || rResolvedCache; }).catch(() => {});
 }
 
 // Folder picker over the container's mounted folders. Resolves to the chosen path or null.
@@ -2047,4 +2332,4 @@ const ro = new ResizeObserver(() => {
 ro.observe($(".top")); ro.observe($(".libhead"));
 
 // saved view state lives in the settings -> load them before the first library render
-api("/api/settings").then((s) => (state.settings = s)).catch(() => {}).finally(() => { setView("movies"); pollTasks(); checkForUpdateBanner(); });
+api("/api/settings").then((s) => { state.settings = s; syncTmdbWarn(); }).catch(() => {}).finally(() => { setView("movies"); pollTasks(); checkForUpdateBanner(); });

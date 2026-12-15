@@ -12,7 +12,7 @@ from fastapi import Body, FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from . import agent, config, library, llm, mediainfo, nfo as nfo_mod, renamer, scanner, scrape, sets, update as upd
+from . import agent, ai_scrape, ai_write, config, library, llm, llm_provider, mediainfo, nfo as nfo_mod, renamer, scanner, scrape, sets, update as upd
 from .db import get as get_db
 from .tasks import manager
 from .tmdb import IMG, Tmdb, TmdbError
@@ -60,6 +60,10 @@ def get_settings():
         s[k + "_set"] = bool(v)
     s["llm_profiles"] = {p: {**v, "key": ("•" * 8 + v["key"][-4:]) if v.get("key") else "", "key_set": bool(v.get("key"))}
                          for p, v in (s.get("llm_profiles") or {}).items()}
+    _r = llm_provider.resolve_active()
+    s["llm_resolved_ok"] = bool(_r.get("ok"))
+    s["llm_resolved_provider"] = _r.get("provider") or ""
+    s["llm_resolved_model"] = _r.get("model") or ""
     s["tmm_import_dir"] = str(config.TMM_IMPORT_DIR)
     s["tmm_import_available"] = config.TMM_IMPORT_DIR.is_dir()
     return s
@@ -105,14 +109,70 @@ async def test_tmdb(key: str = Body("", embed=True)):
 
 @app.get("/api/llm/providers")
 def llm_providers():
-    return llm.PROVIDERS
+    """Saved providers (key masked) + current + preset catalog for the dialog."""
+    data = llm_provider.list_providers()
+    data["presets"] = llm.PROVIDERS
+    r = llm_provider.resolve_active()
+    data["resolved"] = {"ok": bool(r.get("ok")), "provider": r.get("provider") or "",
+                        "model": r.get("model") or "", "base": r.get("base") or ""}
+    return data
 
 
+@app.post("/api/llm/providers")
+def llm_add_provider(body: dict = Body(...)):
+    try:
+        entry = llm_provider.add_provider(body.get("label", ""), body.get("base", ""),
+                                          body.get("key", ""), body.get("models") or [])
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+    return {"bSuccess": True, "provider": entry}
+
+
+@app.delete("/api/llm/providers/{pid}")
+def llm_delete_provider(pid: str):
+    if llm_provider.delete_provider(pid):
+        return {"bSuccess": True}
+    raise HTTPException(400, "僅可刪除自建供應商")
+
+
+@app.post("/api/llm/providers/{pid}/test")
+async def llm_test_provider(pid: str):
+    return await llm_provider.test_provider(pid)
+
+
+@app.post("/api/llm/providers/models")
+async def llm_remote_models(base: str = Body("", embed=True), key: str = Body("", embed=True)):
+    """Auto-fill: model list of a base URL with the key typed in the form."""
+    try:
+        return {"ok": True, "models": await llm_provider.list_remote_models(base, key)}
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+
+
+@app.get("/api/llm/active")
+def llm_active_get():
+    return llm_provider.get_active()
+
+
+@app.post("/api/llm/active")
+def llm_active_set(body: dict = Body(...)):
+    return llm_provider.set_active(body.get("provider", ""), body.get("model", ""))
+
+
+@app.get("/api/llm/opencode-presets")
+def llm_opencode_presets():
+    return llm_provider.opencode_presets()
+
+
+# ---- legacy endpoints (kept for backward compatibility) ----
 def _llm_key_for(provider: str, typed: str) -> str:
     """Key typed in the form, or (masked / blank) the one saved for that provider."""
     typed = (typed or "").strip()
     if typed and not typed.startswith("•"):
         return typed
+    p = llm_provider._find(provider)
+    if p and p.get("key"):
+        return p["key"]
     s = config.get()
     saved = ((s.get("llm_profiles") or {}).get(provider) or {}).get("key") or ""
     return saved or (s.get("llm_key") if s.get("llm_provider") == provider else "")
@@ -122,8 +182,6 @@ def _llm_key_for(provider: str, typed: str) -> str:
 async def llm_models(provider: str = Body("", embed=True), base_url: str = Body("", embed=True), key: str = Body("", embed=True)):
     """Model list of a provider with the key typed in the form -> what the settings page offers to pick from."""
     k = _llm_key_for(provider, key)
-    if not k and provider != "local":
-        raise HTTPException(400, "請先填 API 金鑰")
     try:
         return {"models": await llm.list_models(provider, base_url, k)}
     except llm.LlmError as e:
@@ -533,35 +591,19 @@ def _tm(concurrency: bool = False, language: str | None = None) -> Tmdb:
 
 
 @app.get("/api/{kind}/{rid}/search")
-async def search(kind: str, rid: int, q: str = "", year: int | None = None, language: str = "", ai: bool = False):
-    """ai=true: always ask the LLM for extra search strings; otherwise only when the plain search found nothing
-    (and the LLM is enabled with 「沒結果時自動問 AI」)."""
+async def search(kind: str, rid: int, q: str = "", year: int | None = None, language: str = ""):
+    """Plain TMDB search only. The memory-guessing quick-suggest mode was
+    removed on purpose: stale model knowledge cannot keep up with new
+    releases, and on failure the UI now points the user at the two explicit
+    AI actions (協助搜尋 = agent finds TMDB candidates; 刮削 = crawler draft)."""
     _kind(kind)
     db = get_db()
     row = _404(db.one(f"SELECT * FROM {kind} WHERE id=?", (rid,)))
     k = "movie" if kind == "movies" else "tv"
     q = q.strip() or scrape.default_search_title(row, k)
     tm = _tm(language=language or None)
-    ai_info = None
     try:
         res = await tm.search(k, q, year, language or None)
-        if llm.enabled() and (ai or (not res and config.get().get("llm_auto"))):
-            ai_info = {"queries": [], "error": None}
-            try:
-                typ, sugg = await llm.suggest(row, kind, q)
-            except llm.LlmError as e:
-                ai_info["error"] = str(e)
-                sugg = []
-            ai_info["queries"] = [x["query"] for x in sugg]
-            seen = {c["tmdb_id"] for c in res}
-            for hits in await asyncio.gather(*(tm.search(typ or k, x["query"], None, language or None) for x in sugg),
-                                             return_exceptions=True):
-                for c in [] if isinstance(hits, Exception) else hits:
-                    if c["tmdb_id"] not in seen:
-                        seen.add(c["tmdb_id"])
-                        c["via_ai"] = True
-                        res.append(c)
-            res.sort(key=lambda c: -c["score"])
     finally:
         await tm.close()
     # TMM marks results that are already in the library
@@ -569,7 +611,7 @@ async def search(kind: str, rid: int, q: str = "", year: int | None = None, lang
     for c in res:
         h = have.get(c["tmdb_id"])
         c["in_library"] = h["id"] if h and h["id"] != rid else None
-    return {"query": q, "results": res, "ai": ai_info}
+    return {"query": q, "results": res}
 
 
 @app.get("/api/{kind}/{rid}/ai-search")
@@ -618,6 +660,51 @@ async def tmdb_details(kind: str, tmdb_id: int, language: str = ""):
             "directors": [c["name"] for c in crew if c.get("job") == "Director"][:3],
             "cast": [{"name": c.get("name"), "role": c.get("character"),
                       "photo": IMG + "w92" + c["profile_path"] if c.get("profile_path") else None} for c in cast]}
+
+
+@app.post("/api/{kind}/{rid}/ai-scrape-draft")
+async def ai_scrape_draft(kind: str, rid: int, q: str = "", mode: str = ""):
+    """AI 刮削 step 1: crawl the web for a metadata draft (writes nothing).
+    Manual only -- normal scraping/batch never calls this.
+    mode="special" (movies only): identify parent show + season-0 episode."""
+    _kind(kind)
+    if not llm.enabled():
+        raise HTTPException(400, "還沒啟用 AI（設定頁 → AI 搜尋輔助）")
+    if not config.get().get("llm_agent"):
+        raise HTTPException(400, "AI 刮削需要開啟「讓 AI 上網查資料」（設定頁 → AI 搜尋輔助）")
+    db = get_db()
+    row = _404(db.one(f"SELECT * FROM {kind} WHERE id=?", (rid,)))
+    k = "movie" if kind == "movies" else "tv"
+    q = q.strip() or scrape.default_search_title(row, k)
+    cmode = "special" if (mode == "special" and kind == "movies") else "movie"
+    try:
+        out = await ai_scrape.crawl_draft(row, kind, q, mode=cmode)
+    except llm.LlmError as e:
+        raise HTTPException(400, str(e)) from e
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+    return {"query": q, **out}
+
+
+@app.post("/api/{kind}/{rid}/ai-scrape-write")
+async def ai_scrape_write(kind: str, rid: int, draft: dict = Body(..., embed=True),
+                          opts: dict | None = Body(None, embed=True), confirm: bool = Body(False, embed=True),
+                          mode: str = Body("", embed=True)):
+    """AI 刮削 step 2: validate the (possibly edited) draft, download art, write NFO.
+    mode="special" (movies): TMDB-aligned TV-special write, else draft special NFO."""
+    _kind(kind)
+    if not confirm:
+        raise HTTPException(400, "需要 confirm=true 才會寫入")
+    if not llm.enabled():
+        raise HTTPException(400, "還沒啟用 AI（設定頁 → AI 搜尋輔助）")
+    try:
+        if mode == "special" and kind == "movies":
+            r = await ai_write.scrape_special_ai(get_db(), rid, draft or {}, opts)
+        else:
+            r = await ai_write.scrape_ai(get_db(), kind, rid, draft or {}, opts)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+    return {"result": r, "via": "ai_scrape", "item": movie(rid) if kind == "movies" else show(rid)}
 
 
 @app.post("/api/{kind}/{rid}/scrape")
@@ -933,7 +1020,7 @@ def remove_items(kind: str, ids: list[int] = Body(..., embed=True)):
 
 @app.post("/api/{kind}/delete")
 def delete_items(kind: str, ids: list[int] = Body([], embed=True), episode_ids: list[int] = Body([], embed=True)):
-    """TMM 「刪除（含檔案）」: moved into <data source>/.deletedByTMM, so it can still be restored by hand."""
+    """刪資料庫紀錄 + 附屬檔（NFO/圖片移到 .deletedByTMM）；影片本體永遠不搬、不刪。"""
     try:
         moved = library.delete(get_db(), _kind(kind), ids, episode_ids)
     except OSError as e:
@@ -1230,10 +1317,6 @@ def health():
     return {"ok": True, "version": upd.get_local_version()}
 
 
-# ---------------------------------------------------------------- self-update
-# Ported from OpenCodeMgr (update-service): check GitHub tags -> banner ->
-# ff-only apply on a clean git checkout -> restart. See app/update.py.
-
 @app.get("/api/version")
 def api_version():
     return {"version": upd.get_local_version()}
@@ -1253,6 +1336,18 @@ def api_apply_update(tag: str = Body("", embed=True)):
 def api_restart():
     r = upd.restart_server()
     return JSONResponse(r, status_code=200 if r.get("ok") else 500)
+
+
+@app.middleware("http")
+async def _no_cache_static(request, call_next):
+    """Static JS/CSS must never be heuristically cached (deploys must show
+    immediately; browsers happily reuse a stale app.js otherwise)."""
+    resp = await call_next(request)
+    if request.url.path.startswith("/static/") or request.url.path == "/":
+        resp.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
+        resp.headers["Pragma"] = "no-cache"
+        resp.headers["Expires"] = "0"
+    return resp
 
 
 @app.get("/")

@@ -2,8 +2,6 @@ data/
 .venv/
 __pycache__/
 *.pyc
+new.tgz
+*.tgz
 .pytest_cache/
-.claude/
-*.db
-.env
-settings.json

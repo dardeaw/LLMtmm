@@ -1,5 +1,7 @@
 """Library management actions of TMM: edit / bulk edit, watched & lock flags, remove from library,
-safe delete (moved to <datasource>/.deletedByTMM like TMM), missing episodes, duplicates, export."""
+safe delete (sidecar/metadata files moved to <datasource>/.deletedByTMM; the video
+itself is NEVER moved -- deleting the video body by accident is too destructive to
+offer as a one-click menu item), missing episodes, duplicates, export."""
 from __future__ import annotations
 
 import csv
@@ -156,17 +158,34 @@ def _trash(src: Path, datasource: str) -> Path:
     return dest
 
 
+def _is_video(path: Path) -> bool:
+    """True for the video body itself (and disc folders) -- NEVER trashed by delete()."""
+    from . import config as _cfg
+    exts = {e.lower() for e in _cfg.get()["video_ext"]}
+    return path.suffix.lower() in exts or path.name.upper() in ("VIDEO_TS", "BDMV")
+
+
 def delete(db: DB, kind: str, ids: list[int] | None = None, episode_ids: list[int] | None = None) -> list[str]:
-    """TMM 「刪除（資料庫＋檔案）」 done safely: files are moved into the data source's .deletedByTMM folder."""
+    """Delete library rows + sidecar/metadata files ONLY.
+
+    HARD RULE: the video body (main video file / episode file / any file whose
+    extension is in video_ext, and disc folders) is NEVER moved or deleted --
+    an accidental one-click menu delete must not be able to take the media
+    itself with it. Sidecars (nfo/poster/fanart/subtitles/bif...) are moved
+    to <datasource>/.deletedByTMM so the scrape is recoverable by hand.
+    DB rows are removed (files stay, next source update re-discovers them).
+    Returns the list of trashed sidecar paths (video bodies never appear).
+    """
+    from . import config as _cfg
     moved: list[str] = []
     for eid in episode_ids or []:
         e = db.one("SELECT e.*, s.datasource FROM episodes e JOIN shows s ON s.id=e.show_id WHERE e.id=?", (eid,))
         if not e:
             continue
         p = Path(e["path"])
-        for n in [p.name] + scanner_sidecars(p):
+        for n in scanner_sidecars(p):
             f = p.parent / n
-            if f.exists():
+            if f.is_file() and not _is_video(f):
                 moved.append(str(_trash(f, e["datasource"])))
         db.execute("DELETE FROM episodes WHERE id=?", (eid,))
     if kind == "movies":
@@ -174,19 +193,31 @@ def delete(db: DB, kind: str, ids: list[int] | None = None, episode_ids: list[in
             m = db.one("SELECT * FROM movies WHERE id=?", (rid,))
             if not m:
                 continue
-            if not m["multi"] and str(m["dir"]) != m["datasource"]:
-                moved.append(str(_trash(Path(m["dir"]), m["datasource"])))
-            else:  # folder shared with other movies: only this movie's files
+            if _is_video(Path(m["path"])):
+                # NEVER move the whole folder (may hold the video + others);
+                # trash only this movie's sidecars next to the video.
                 base = scanner.movie_base(m)
                 for f in list(Path(m["dir"]).iterdir()):
-                    if f.is_file() and f.name.startswith(base.name):
+                    if f.is_file() and not _is_video(f) and f.name.startswith(base.name):
                         moved.append(str(_trash(f, m["datasource"])))
             db.execute("DELETE FROM movies WHERE id=?", (rid,))
     elif kind == "shows":
         for rid in ids or []:
             sh = db.one("SELECT * FROM shows WHERE id=?", (rid,))
-            if sh and str(sh["dir"]) != sh["datasource"]:
-                moved.append(str(_trash(Path(sh["dir"]), sh["datasource"])))
+            if sh:
+                show_dir = Path(sh["dir"])
+                # trash tvshow.nfo + show artwork + episode sidecars; videos stay
+                keep = set()
+                for e in db.query("SELECT path FROM episodes WHERE show_id=?", (rid,)):
+                    ep = Path(e["path"])
+                    keep.add(ep.name)
+                    for n in scanner_sidecars(ep):
+                        f = ep.parent / n
+                        if f.is_file() and not _is_video(f):
+                            moved.append(str(_trash(f, sh["datasource"])))
+                for f in show_dir.iterdir() if show_dir.is_dir() else []:
+                    if f.is_file() and not _is_video(f) and f.name not in keep:
+                        moved.append(str(_trash(f, sh["datasource"])))
                 db.execute("DELETE FROM shows WHERE id=?", (rid,))
     return moved
 

@@ -101,7 +101,7 @@ class Tmdb:
         return out
 
     @staticmethod
-    def _cand(r: dict, query: str, year: int | None, exact: bool = False) -> dict:
+    def _cand(r: dict, query: str, year: int | None, exact: bool = False, kind: str = "") -> dict:
         title = r.get("title") or r.get("name") or ""
         orig = r.get("original_title") or r.get("original_name") or ""
         date = r.get("release_date") or r.get("first_air_date") or ""
@@ -109,6 +109,7 @@ class Tmdb:
         return {"tmdb_id": r["id"], "title": title, "original_title": orig, "year": ry,
                 "overview": r.get("overview", ""), "vote_count": r.get("vote_count"),
                 "poster": IMG + "w185" + r["poster_path"] if r.get("poster_path") else None,
+                "kind": kind or ("tv" if "name" in r and "title" not in r else ""),
                 "score": 1.0 if exact else round(score(query, year, title, orig, ry), 3)}
 
     def _img_langs(self, language: str | None) -> str:

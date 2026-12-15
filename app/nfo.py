@@ -325,8 +325,9 @@ def _write(root: ET.Element, path: Path, keep: bool = True) -> None:
 def write_movie(path: Path, m: dict) -> None:
     root = ET.Element("movie")
     _common(root, m)
-    if m.get("special_tv_id"):  # a TV special kept in the movie library (see scrape.scrape_special)
-        _sub(root, "uniqueid", m["special_tv_id"], default="true", type="tmdbtv")
+    if m.get("special") or m.get("special_tv_id"):  # a TV special kept in the movie library (see scrape.scrape_special / ai_write.scrape_special_ai draft path)
+        if m.get("special_tv_id"):
+            _sub(root, "uniqueid", m["special_tv_id"], default="true", type="tmdbtv")
         _sub(root, "showtitle", m.get("showtitle"))
         _sub(root, "season", m.get("season", 0))
         _sub(root, "episode", m.get("episode"))

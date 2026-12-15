@@ -47,3 +47,16 @@ set TMMWEB_DATA=data && .venv\Scripts\uvicorn app.main:app --port 4100 --reload
 
 ## 資源用量
 單一 uvicorn 程序，閒置時記憶體約 60MB。資料庫使用 SQLite（`/data/library.db`），海報縮圖產生一次後會快取。
+
+## AI 功能（選填，需自備 LLM）
+
+搜尋視窗有兩個獨立 AI 按鈕，一般刮削與批次流程永遠不會自動呼叫 LLM：
+
+- **AI 協助搜尋**：AI 上網查證並核對 TMDB，產出可刮的 TMDB 候選卡（含電視劇特別篇 S00 集數），點卡片確認後才走 TMDB 原生刮削。
+- **AI 刮削**：AI 上網爬完整 metadata（劇情、圖片來源等）產出可編輯草稿，預覽確認後直接寫入 NFO；特別篇模式先認母劇與 S00 集號，對齊 TMDB 第 0 季，對不齊才用草稿寫入。
+
+TMDB API Key 未設定時，設定頁籤會亮紅燈，設定頁頂部也會同步警示。
+
+## CI
+
+GitHub Actions（`.github/workflows/ci.yml`）在 push、pull_request 與 `v*` tag 時跑 Python 3.11/3.12 測試集、語法檢查，並驗證 tag 與 `version.txt` 一致。
